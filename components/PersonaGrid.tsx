@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { cva } from "class-variance-authority";
@@ -77,7 +78,13 @@ function PersonaCard({
   );
 }
 
-export function PersonaGrid({ personas }: { personas: readonly Persona[] }) {
+export function PersonaGrid({
+  personas,
+  renderAfter,
+}: {
+  personas: readonly Persona[];
+  renderAfter?: ReactNode;
+}) {
   const top = personas.slice(0, 3);
   const bottom = personas.slice(3);
 
@@ -89,7 +96,13 @@ export function PersonaGrid({ personas }: { personas: readonly Persona[] }) {
         ))}
       </div>
       {bottom.length > 0 && (
-        <div className="mx-auto grid max-w-3xl grid-cols-1 gap-6 sm:grid-cols-2">
+        <div
+          className={
+            renderAfter
+              ? "mx-auto grid max-w-5xl grid-cols-1 gap-6 sm:grid-cols-2 md:grid-cols-3"
+              : "mx-auto grid max-w-3xl grid-cols-1 gap-6 sm:grid-cols-2"
+          }
+        >
           {bottom.map((persona, i) => (
             <PersonaCard
               key={persona.id}
@@ -97,6 +110,7 @@ export function PersonaGrid({ personas }: { personas: readonly Persona[] }) {
               index={i + top.length}
             />
           ))}
+          {renderAfter}
         </div>
       )}
     </div>

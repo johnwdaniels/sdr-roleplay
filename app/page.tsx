@@ -1,5 +1,4 @@
-import { PersonaGrid } from "@/components/PersonaGrid";
-import { PERSONAS } from "@/lib/personas";
+import { HomePersonaExperience } from "@/components/HomePersonaExperience";
 
 export default function Home() {
   return (
@@ -50,7 +49,7 @@ export default function Home() {
             Pick your prospect.
           </h2>
         </div>
-        <PersonaGrid personas={PERSONAS} />
+        <HomePersonaExperience />
       </section>
 
       {/* How it works */}
