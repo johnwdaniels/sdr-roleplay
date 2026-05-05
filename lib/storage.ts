@@ -1,14 +1,23 @@
-import { createClient, type VercelKV } from "@vercel/kv";
+/**
+ * Server-only persistence for coaching reports.
+ *
+ * Uses the Supabase service role for writes (never the anon key). Do not import
+ * this module from Client Components — `SUPABASE_SERVICE_ROLE_KEY` must never
+ * ship to the browser.
+ *
+ * Env (Vercel Supabase integration naming):
+ * - NEXT_PUBLIC_SUPABASE_URL
+ * - SUPABASE_SERVICE_ROLE_KEY
+ */
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 const REPORT_PREFIX = "sdr-coach:report:";
 
+/** Postgres table — create in Supabase SQL editor (see README). */
+const REPORTS_TABLE = "coaching_reports";
+
 const MEMORY_GLOBAL_KEY = "__sdr_coach_report_store_v1__" as const;
 
-/**
- * In dev, Fast Refresh / Turbopack can reload route modules and drop a plain
- * module-level Map. Hanging the store off `globalThis` keeps reports available
- * until the dev server process exits.
- */
 function getMemoryStore(): Map<string, unknown> {
   const g = globalThis as unknown as Record<string, Map<string, unknown>>;
   if (!g[MEMORY_GLOBAL_KEY]) {
@@ -17,75 +26,135 @@ function getMemoryStore(): Map<string, unknown> {
   return g[MEMORY_GLOBAL_KEY];
 }
 
-/** True when env looks like a real Upstash REST URL + token (not README placeholders). */
-function hasUsableKvEnv(): boolean {
-  const url = process.env.KV_REST_API_URL?.trim() ?? "";
-  const token = process.env.KV_REST_API_TOKEN?.trim() ?? "";
-  if (!url || !token) return false;
-  const lowerUrl = url.toLowerCase();
-  const lowerToken = token.toLowerCase();
-  if (
-    lowerUrl.includes("your-kv-url") ||
-    lowerUrl.includes("example.com") ||
-    lowerUrl.includes("placeholder") ||
-    lowerToken === "your_kv_token" ||
-    lowerToken === "your-token" ||
-    token.length < 8
-  ) {
+function isPlaceholderUrl(url: string): boolean {
+  const u = url.toLowerCase();
+  return (
+    u.includes("your-project") ||
+    u.includes("placeholder") ||
+    u.includes("example.com") ||
+    u.length < 12
+  );
+}
+
+function isPlaceholderServiceKey(key: string): boolean {
+  const k = key.toLowerCase();
+  return (
+    k.includes("your_") ||
+    k.includes("placeholder") ||
+    key.length < 20
+  );
+}
+
+/**
+ * True when Supabase is configured for server-side use (matches Vercel
+ * integration: public project URL + service role secret).
+ */
+function hasUsableSupabaseEnv(): boolean {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "";
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
+  if (!url || !serviceKey) return false;
+  if (isPlaceholderUrl(url) || isPlaceholderServiceKey(serviceKey)) {
     return false;
   }
   try {
-    const u = new URL(url);
-    return u.protocol === "https:" || u.protocol === "http:";
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
   } catch {
     return false;
   }
 }
 
-let kvClient: VercelKV | null = null;
+/**
+ * Dev / partial config: use in-memory store when `NEXT_PUBLIC_SUPABASE_URL` is
+ * missing or not yet wired (local practice without a Supabase project).
+ */
+function useMemoryFallbackOnly(): boolean {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "";
+  return !url || isPlaceholderUrl(url);
+}
 
-function getKv(): VercelKV | null {
-  if (!hasUsableKvEnv()) return null;
-  if (!kvClient) {
-    kvClient = createClient({
-      url: process.env.KV_REST_API_URL as string,
-      token: process.env.KV_REST_API_TOKEN as string,
-    });
+let supabase: SupabaseClient | null = null;
+
+function getSupabase(): SupabaseClient | null {
+  if (!hasUsableSupabaseEnv()) return null;
+  if (!supabase) {
+    supabase = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL as string,
+      process.env.SUPABASE_SERVICE_ROLE_KEY as string,
+      {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      },
+    );
   }
-  return kvClient;
+  return supabase;
 }
 
 export async function saveReport(id: string, data: unknown): Promise<void> {
-  const key = `${REPORT_PREFIX}${id}`;
-  const kv = getKv();
-  if (kv) {
+  const memoryKey = `${REPORT_PREFIX}${id}`;
+
+  if (useMemoryFallbackOnly()) {
+    getMemoryStore().set(memoryKey, data);
+    return;
+  }
+
+  const client = getSupabase();
+  if (client) {
     try {
-      await kv.set(key, data);
+      const { error } = await client.from(REPORTS_TABLE).upsert(
+        {
+          report_id: id,
+          payload: data as Record<string, unknown>,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "report_id" },
+      );
+      if (error) {
+        throw error;
+      }
       return;
     } catch (err) {
       console.warn(
-        "[storage] KV set failed; using in-memory store for this process:",
+        "[storage] Supabase upsert failed; using in-memory store:",
         err,
       );
     }
   }
-  getMemoryStore().set(key, data);
+
+  getMemoryStore().set(memoryKey, data);
 }
 
 export async function getReport<T = unknown>(id: string): Promise<T | null> {
-  const key = `${REPORT_PREFIX}${id}`;
-  const kv = getKv();
-  if (kv) {
+  const memoryKey = `${REPORT_PREFIX}${id}`;
+
+  if (useMemoryFallbackOnly()) {
+    return (getMemoryStore().get(memoryKey) as T) ?? null;
+  }
+
+  const client = getSupabase();
+  if (client) {
     try {
-      const value = await kv.get<T>(key);
-      if (value != null) return value;
+      const { data, error } = await client
+        .from(REPORTS_TABLE)
+        .select("payload")
+        .eq("report_id", id)
+        .maybeSingle();
+
+      if (error) {
+        throw error;
+      }
+      if (data?.payload != null) {
+        return data.payload as T;
+      }
     } catch (err) {
       console.warn(
-        "[storage] KV get failed; checking in-memory store:",
+        "[storage] Supabase select failed; checking in-memory store:",
         err,
       );
     }
   }
-  const local = getMemoryStore().get(key);
-  return (local as T) ?? null;
+
+  return (getMemoryStore().get(memoryKey) as T) ?? null;
 }
