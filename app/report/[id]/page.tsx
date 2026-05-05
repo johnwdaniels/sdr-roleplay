@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getReport } from "@/lib/storage";
 import type { CoachingReport } from "@/lib/coaching";
-import type { SessionReportPersona } from "@/lib/personas";
+import { isCustomSessionPersona, type SessionReportPersona } from "@/lib/personas";
 import { ReportShareActions } from "@/components/ReportShareActions";
 
 type PageProps = {
@@ -108,6 +108,7 @@ export default async function ReportPage({ params }: PageProps) {
   }
 
   const { report, persona, createdAt } = raw;
+  const isCustomPersona = isCustomSessionPersona(persona);
   const { scores } = report;
   const bookingStyle = bookingPillClasses(report.wouldBookMeeting);
   const practiceDate = new Date(createdAt).toLocaleString(undefined, {
@@ -133,6 +134,11 @@ export default async function ReportPage({ params }: PageProps) {
             <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.22em] text-accent">
               Coaching report
             </p>
+            {isCustomPersona && (
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.22em] text-fg3">
+                // CUSTOM PROSPECT
+              </p>
+            )}
             <h1 className="text-3xl font-semibold tracking-tight text-fg sm:text-4xl">
               {persona.name}
             </h1>

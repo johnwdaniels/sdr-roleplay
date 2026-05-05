@@ -10,6 +10,8 @@ type GeneratePersonaBody = {
   sourceSnippet?: string;
 };
 
+type GeneratePersonaFieldError = "name" | "role" | "company";
+
 function requireNonEmptyString(value: unknown): string | null {
   if (typeof value !== "string") {
     return null;
@@ -27,7 +29,10 @@ export async function POST(request: NextRequest) {
     try {
       body = (await request.json()) as GeneratePersonaBody;
     } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid JSON body", fields: [] as GeneratePersonaFieldError[] },
+        { status: 400 },
+      );
     }
 
     const name = requireNonEmptyString(body.name);
@@ -35,10 +40,14 @@ export async function POST(request: NextRequest) {
     const company = requireNonEmptyString(body.company);
 
     if (!name || !role || !company) {
+      const missing: GeneratePersonaFieldError[] = [];
+      if (!name) missing.push("name");
+      if (!role) missing.push("role");
+      if (!company) missing.push("company");
       return NextResponse.json(
         {
-          error:
-            "name, role, and company are required and must be non-empty strings",
+          error: "Name, job title, and company are required.",
+          fields: missing,
         },
         { status: 400 },
       );

@@ -129,6 +129,68 @@ export async function createCustomPersona(input: {
   return rowToCustomPersona(data as CustomPersonaRow);
 }
 
+export type RecentCustomPersonaListItem = {
+  id: string;
+  name: string;
+  role: string;
+  company: string;
+  difficulty: CustomPersona["difficulty"];
+  createdAt: string;
+};
+
+type RecentRow = Pick<
+  CustomPersonaRow,
+  "id" | "name" | "role" | "company" | "difficulty" | "created_at"
+>;
+
+function rowToRecentListItem(row: RecentRow): RecentCustomPersonaListItem | null {
+  if (!isDifficulty(row.difficulty)) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    role: row.role,
+    company: row.company,
+    difficulty: row.difficulty,
+    createdAt: row.created_at,
+  };
+}
+
+/**
+ * Most recent custom personas for the landing page (newest first).
+ * Returns an empty array when Supabase is not configured or on read error.
+ */
+export async function listRecentCustomPersonas(
+  limit = 6,
+): Promise<RecentCustomPersonaListItem[]> {
+  const client = getSupabaseServiceRoleClient();
+  if (!client) {
+    return [];
+  }
+
+  const { data, error } = await client
+    .from(TABLE)
+    .select("id, name, role, company, difficulty, created_at")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  if (error) {
+    console.warn("[customPersonas] listRecentCustomPersonas:", error.message);
+    return [];
+  }
+
+  if (!Array.isArray(data)) {
+    return [];
+  }
+
+  const out: RecentCustomPersonaListItem[] = [];
+  for (const raw of data) {
+    if (!raw || typeof raw !== "object") continue;
+    const mapped = rowToRecentListItem(raw as RecentRow);
+    if (mapped) out.push(mapped);
+  }
+  return out;
+}
+
 export async function getCustomPersona(
   id: string,
 ): Promise<CustomPersona | null> {

@@ -1,6 +1,9 @@
 import { HomePersonaExperience } from "@/components/HomePersonaExperience";
+import { RecentCustomProspects } from "@/components/RecentCustomProspects";
+import { listRecentCustomPersonas } from "@/lib/customPersonas";
 
-export default function Home() {
+export default async function Home() {
+  const recentCustom = await listRecentCustomPersonas(6);
   return (
     <div className="flex flex-col pb-4">
       {/* Hero */}
@@ -50,6 +53,7 @@ export default function Home() {
           </h2>
         </div>
         <HomePersonaExperience />
+        <RecentCustomProspects prospects={recentCustom} />
       </section>
 
       {/* How it works */}

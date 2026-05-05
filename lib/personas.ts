@@ -73,3 +73,8 @@ export const PERSONAS: readonly Persona[] = [
     emoji: "📈",
   },
 ];
+
+/** True when this snapshot is from a custom persona (not one of the five built-ins). */
+export function isCustomSessionPersona(persona: SessionReportPersona): boolean {
+  return !PERSONAS.some((p) => p.id === persona.id);
+}
