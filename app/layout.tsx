@@ -1,15 +1,38 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { GeistSans } from "geist/font/sans";
+import { GeistMono } from "geist/font/mono";
 import "./globals.css";
+import { SiteFooter } from "@/components/SiteFooter";
+import { TopNav } from "@/components/TopNav";
 
-const inter = Inter({
-  subsets: ["latin"],
-  display: "swap",
-});
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL ??
+  (process.env.VERCEL_URL
+    ? `https://${process.env.VERCEL_URL}`
+    : "http://localhost:3000");
+
+const defaultTitle = "SDR Role-Play Coach — practice with AI prospects";
+const defaultDescription =
+  "Practice cold calls against 5 realistic AI prospect personas. Get coached afterward.";
 
 export const metadata: Metadata = {
-  title: "SDR Role-Play Coach",
-  description: "Practice cold calls with AI personas and structured coaching feedback.",
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: defaultTitle,
+    template: "%s · SDR Role-Play Coach",
+  },
+  description: defaultDescription,
+  openGraph: {
+    title: defaultTitle,
+    description: defaultDescription,
+    type: "website",
+    locale: "en_US",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: defaultTitle,
+    description: defaultDescription,
+  },
 };
 
 export default function RootLayout({
@@ -18,11 +41,18 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="h-full">
+    <html
+      lang="en"
+      className={`h-full ${GeistSans.variable} ${GeistMono.variable}`}
+    >
       <body
-        className={`${inter.className} min-h-full bg-slate-950 text-slate-100 antialiased`}
+        className={`${GeistSans.className} flex min-h-full flex-col antialiased`}
       >
-        <div className="mx-auto max-w-5xl px-6 py-8">{children}</div>
+        <TopNav />
+        <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-10 md:py-14">
+          {children}
+        </main>
+        <SiteFooter />
       </body>
     </html>
   );

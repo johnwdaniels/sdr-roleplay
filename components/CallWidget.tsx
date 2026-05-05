@@ -7,6 +7,13 @@ import {
   useConversation,
 } from "@elevenlabs/react";
 import type { PersonaId } from "@/lib/personas";
+import { cn } from "@/lib/cn";
+
+const GENERATING_MESSAGES = [
+  "Reviewing the transcript...",
+  "Scoring discovery and objection handling...",
+  "Drafting your coaching notes...",
+] as const;
 
 type CallSessionProps = {
   agentId: string;
@@ -45,8 +52,10 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
   const conversationIdRef = useRef<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [generating, setGenerating] = useState(false);
+  const [generatingStep, setGeneratingStep] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [micDenied, setMicDenied] = useState(false);
+  const [micUnsupported, setMicUnsupported] = useState(false);
 
   const {
     startSession,
@@ -57,6 +66,14 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
     isListening,
     getId,
   } = useConversation({});
+
+  useEffect(() => {
+    if (typeof navigator === "undefined") return;
+    const md = navigator.mediaDevices;
+    if (!md || typeof md.getUserMedia !== "function") {
+      setMicUnsupported(true);
+    }
+  }, []);
 
   useEffect(() => {
     if (status !== "connected") {
@@ -78,6 +95,17 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    if (!generating) {
+      setGeneratingStep(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setGeneratingStep((s) => (s + 1) % GENERATING_MESSAGES.length);
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [generating]);
+
   const handleEndSessionFlow = useCallback(async () => {
     const conversationId = conversationIdRef.current;
     conversationIdRef.current = null;
@@ -87,6 +115,7 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
     }
 
     setGenerating(true);
+    setGeneratingStep(0);
     try {
       const res = await fetch("/api/end-session", {
         method: "POST",
@@ -117,7 +146,7 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
       }
 
       const { reportId } = payload as { reportId: string };
-      router.push(`/report/${reportId}`);
+      router.push(`/report/${encodeURIComponent(reportId)}`);
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Failed to generate report.");
     } finally {
@@ -125,15 +154,14 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
     }
   }, [personaId, router]);
 
+  const micBlocked = micUnsupported || micDenied;
+
   const handleStart = () => {
-    if (!agentId.trim()) return;
-    setMicDenied(false);
+    if (!agentId.trim() || micBlocked) return;
     setToast(null);
 
     startSession({
       agentId,
-      // WebRTC/LiveKit often hits "negotiation timed out" on some networks; WebSocket
-      // is more reliable for voice sessions with public agent IDs.
       connectionType: "websocket",
       onConnect: () => {
         setMicDenied(false);
@@ -189,12 +217,12 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
 
   const avatarClass =
     avatarState === "idle"
-      ? "bg-slate-800 ring-1 ring-slate-700"
+      ? "bg-surface ring-1 ring-line2"
       : avatarState === "speaking"
-        ? "bg-emerald-950/80 ring-2 ring-emerald-500/70 shadow-[0_0_40px_-8px_rgba(16,185,129,0.45)] animate-pulse"
+        ? "bg-accent/10 ring-2 ring-accent/50 shadow-[0_0_48px_-10px_rgba(94,234,212,0.45)] animate-pulse"
         : avatarState === "listening"
-          ? "bg-slate-700 ring-2 ring-slate-400/60 shadow-[0_0_32px_-10px_rgba(148,163,184,0.35)] animate-pulse"
-          : "bg-slate-800/90 ring-1 ring-slate-500/40 animate-pulse";
+          ? "bg-lavender/10 ring-2 ring-lavender/40 shadow-[0_0_40px_-12px_rgba(167,139,250,0.35)] animate-pulse"
+          : "bg-surface ring-1 ring-line3 animate-pulse";
 
   const missingAgent = !agentId.trim();
 
@@ -202,21 +230,31 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
     <div className="relative flex flex-col items-center gap-8">
       {generating && (
         <div
-          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 rounded-2xl bg-slate-950/85 backdrop-blur-sm"
-          aria-live="polite"
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center gap-6 bg-canvas/95 px-6 backdrop-blur-md"
+          aria-live="assertive"
+          aria-busy="true"
         >
           <div
-            className="h-10 w-10 animate-spin rounded-full border-2 border-slate-600 border-t-emerald-400"
+            className="h-12 w-12 animate-spin rounded-full border-2 border-line2 border-t-accent"
             aria-hidden
           />
-          <p className="text-sm font-medium text-slate-200">
+          <p className="text-center text-lg font-semibold tracking-tight text-fg">
             Generating coaching report...
+          </p>
+          <p
+            key={generatingStep}
+            className="max-w-md text-center text-base text-fg2 transition-opacity duration-300"
+          >
+            {GENERATING_MESSAGES[generatingStep]}
           </p>
         </div>
       )}
 
       <div
-        className={`flex h-40 w-40 items-center justify-center rounded-full transition-all duration-500 ${avatarClass}`}
+        className={cn(
+          "flex h-40 w-40 items-center justify-center rounded-full transition-all duration-500",
+          avatarClass,
+        )}
         aria-label={`Call status: ${avatarState}`}
       >
         <span className="text-5xl select-none" aria-hidden>
@@ -224,23 +262,48 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
         </span>
       </div>
 
-      <p className="font-mono text-2xl tabular-nums tracking-wide text-slate-200">
+      <p className="font-mono text-2xl tabular-nums tracking-wide text-fg">
         {status === "connected" ? formatMmSs(elapsedSec) : "00:00"}
       </p>
 
-      {micDenied && (
-        <p className="max-w-md text-center text-sm leading-relaxed text-amber-200/90">
-          Mic access required to start a call. Refresh and allow when prompted.
-        </p>
+      {micBlocked && (
+        <div className="max-w-lg rounded-xl border border-warn/25 bg-warn/5 px-5 py-4 text-center text-sm leading-relaxed text-fg">
+          {micUnsupported ? (
+            <p className="text-fg2">
+              This browser doesn&apos;t support microphone access the way this
+              app needs it. Try the latest{" "}
+              <span className="font-semibold text-fg">Chrome</span> or{" "}
+              <span className="font-semibold text-fg">Edge</span> on desktop.
+            </p>
+          ) : (
+            <>
+              <p className="text-fg2">
+                Microphone access is required. Click the{" "}
+                <span className="font-semibold text-fg">lock icon</span> in your
+                address bar →{" "}
+                <span className="font-semibold text-fg">Site settings</span> →{" "}
+                <span className="font-semibold text-fg">Microphone</span> →{" "}
+                <span className="font-semibold text-fg">Allow</span>.
+              </p>
+              <button
+                type="button"
+                onClick={() => setMicDenied(false)}
+                className="mt-4 font-mono text-xs font-semibold uppercase tracking-widest text-accent underline-offset-2 hover:text-lavender hover:underline"
+              >
+                I&apos;ve allowed the microphone — enable Start
+              </button>
+            </>
+          )}
+        </div>
       )}
 
       {missingAgent && (
-        <p className="max-w-md text-center text-sm text-red-300/90">
+        <p className="max-w-md text-center text-sm text-danger">
           Missing agent ID for this persona. Set{" "}
-          <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-xs">
+          <code className="rounded-md border border-line bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-fg2">
             NEXT_PUBLIC_AGENT_ID_*
           </code>{" "}
-          in <code className="font-mono text-xs">.env.local</code>.
+          in <code className="font-mono text-[11px] text-fg2">.env.local</code>.
         </p>
       )}
 
@@ -249,7 +312,11 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
           type="button"
           onClick={handleEndClick}
           disabled={generating}
-          className="min-h-14 w-full max-w-sm rounded-xl bg-red-600 px-8 py-4 text-lg font-semibold text-white shadow-lg transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+          className={cn(
+            "min-h-14 w-full max-w-sm rounded-xl px-8 py-4 font-mono text-sm font-semibold uppercase tracking-widest",
+            "bg-danger text-canvas shadow-lg transition hover:brightness-110",
+            "disabled:cursor-not-allowed disabled:opacity-50",
+          )}
         >
           End call
         </button>
@@ -257,25 +324,34 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
         <button
           type="button"
           onClick={handleStart}
-          disabled={missingAgent || status === "connecting" || generating}
-          className="min-h-14 w-full max-w-sm rounded-xl bg-emerald-600 px-8 py-4 text-lg font-semibold text-white shadow-lg transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={
+            missingAgent ||
+            status === "connecting" ||
+            generating ||
+            micBlocked
+          }
+          className={cn(
+            "min-h-14 w-full max-w-sm rounded-xl px-8 py-4 font-mono text-sm font-semibold uppercase tracking-widest",
+            "bg-accent text-canvas shadow-[0_0_40px_-12px_rgba(94,234,212,0.45)] transition hover:brightness-110",
+            "disabled:cursor-not-allowed disabled:opacity-40",
+          )}
         >
           {status === "connecting" ? "Connecting..." : "Start practice call"}
         </button>
       )}
 
-      <p className="min-h-[1.25rem] text-center text-sm text-slate-400">
+      <p className="min-h-[1.25rem] text-center font-mono text-xs uppercase tracking-widest text-fg3">
         {liveLabel}
       </p>
 
       {status === "error" && message && (
-        <p className="text-center text-sm text-red-300/90">{message}</p>
+        <p className="text-center text-sm text-danger">{message}</p>
       )}
 
       {toast && (
         <div
           role="alert"
-          className="fixed bottom-6 left-1/2 z-50 max-w-md -translate-x-1/2 rounded-lg border border-red-800/80 bg-red-950/95 px-4 py-3 text-sm text-red-100 shadow-xl"
+          className="fixed bottom-6 left-1/2 z-[90] max-w-md -translate-x-1/2 rounded-xl border border-danger/30 bg-canvas/95 px-4 py-3 font-mono text-xs text-danger shadow-xl backdrop-blur-md"
         >
           {toast}
         </div>

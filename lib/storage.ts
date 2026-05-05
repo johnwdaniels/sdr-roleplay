@@ -2,19 +2,50 @@ import { createClient, type VercelKV } from "@vercel/kv";
 
 const REPORT_PREFIX = "sdr-coach:report:";
 
-const memoryStore = new Map<string, unknown>();
+const MEMORY_GLOBAL_KEY = "__sdr_coach_report_store_v1__" as const;
 
-function hasKvEnv(): boolean {
-  return Boolean(
-    process.env.KV_REST_API_URL?.trim() &&
-      process.env.KV_REST_API_TOKEN?.trim(),
-  );
+/**
+ * In dev, Fast Refresh / Turbopack can reload route modules and drop a plain
+ * module-level Map. Hanging the store off `globalThis` keeps reports available
+ * until the dev server process exits.
+ */
+function getMemoryStore(): Map<string, unknown> {
+  const g = globalThis as unknown as Record<string, Map<string, unknown>>;
+  if (!g[MEMORY_GLOBAL_KEY]) {
+    g[MEMORY_GLOBAL_KEY] = new Map();
+  }
+  return g[MEMORY_GLOBAL_KEY];
+}
+
+/** True when env looks like a real Upstash REST URL + token (not README placeholders). */
+function hasUsableKvEnv(): boolean {
+  const url = process.env.KV_REST_API_URL?.trim() ?? "";
+  const token = process.env.KV_REST_API_TOKEN?.trim() ?? "";
+  if (!url || !token) return false;
+  const lowerUrl = url.toLowerCase();
+  const lowerToken = token.toLowerCase();
+  if (
+    lowerUrl.includes("your-kv-url") ||
+    lowerUrl.includes("example.com") ||
+    lowerUrl.includes("placeholder") ||
+    lowerToken === "your_kv_token" ||
+    lowerToken === "your-token" ||
+    token.length < 8
+  ) {
+    return false;
+  }
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 let kvClient: VercelKV | null = null;
 
 function getKv(): VercelKV | null {
-  if (!hasKvEnv()) return null;
+  if (!hasUsableKvEnv()) return null;
   if (!kvClient) {
     kvClient = createClient({
       url: process.env.KV_REST_API_URL as string,
@@ -25,22 +56,36 @@ function getKv(): VercelKV | null {
 }
 
 export async function saveReport(id: string, data: unknown): Promise<void> {
-  const kv = getKv();
   const key = `${REPORT_PREFIX}${id}`;
+  const kv = getKv();
   if (kv) {
-    await kv.set(key, data);
-    return;
+    try {
+      await kv.set(key, data);
+      return;
+    } catch (err) {
+      console.warn(
+        "[storage] KV set failed; using in-memory store for this process:",
+        err,
+      );
+    }
   }
-  memoryStore.set(key, data);
+  getMemoryStore().set(key, data);
 }
 
 export async function getReport<T = unknown>(id: string): Promise<T | null> {
-  const kv = getKv();
   const key = `${REPORT_PREFIX}${id}`;
+  const kv = getKv();
   if (kv) {
-    const value = await kv.get<T>(key);
-    return value ?? null;
+    try {
+      const value = await kv.get<T>(key);
+      if (value != null) return value;
+    } catch (err) {
+      console.warn(
+        "[storage] KV get failed; checking in-memory store:",
+        err,
+      );
+    }
   }
-  const local = memoryStore.get(key);
+  const local = getMemoryStore().get(key);
   return (local as T) ?? null;
 }

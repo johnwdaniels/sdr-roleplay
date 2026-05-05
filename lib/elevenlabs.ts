@@ -63,6 +63,16 @@ function formatTranscript(
   return lines.join("\n");
 }
 
+/** True if at least one transcript turn has speakable text (SDR or agent). */
+export function conversationHasDialogueText(
+  data: ElevenLabsGetConversationResponse,
+): boolean {
+  for (const turn of data.transcript ?? []) {
+    if (extractTurnText(turn)) return true;
+  }
+  return false;
+}
+
 /**
  * Fetches conversation details from ElevenLabs ConvAI, then returns the parsed
  * payload plus a dialogue string labeled `SDR:` / `{agent name}:` per turn.
