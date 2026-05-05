@@ -75,7 +75,12 @@ function useMemoryFallbackOnly(): boolean {
 
 let supabase: SupabaseClient | null = null;
 
-function getSupabase(): SupabaseClient | null {
+/**
+ * Shared service-role Supabase client for server-side tables (reports, custom
+ * personas, etc.). Returns null when env is missing or placeholder — callers
+ * that require persistence should throw or fall back explicitly.
+ */
+export function getSupabaseServiceRoleClient(): SupabaseClient | null {
   if (!hasUsableSupabaseEnv()) return null;
   if (!supabase) {
     supabase = createClient(
@@ -90,6 +95,10 @@ function getSupabase(): SupabaseClient | null {
     );
   }
   return supabase;
+}
+
+function getSupabase(): SupabaseClient | null {
+  return getSupabaseServiceRoleClient();
 }
 
 export async function saveReport(id: string, data: unknown): Promise<void> {

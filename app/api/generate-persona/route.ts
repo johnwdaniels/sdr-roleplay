@@ -1,0 +1,77 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createCustomPersona } from "@/lib/customPersonas";
+import { generatePersona } from "@/lib/personaGenerator";
+
+type GeneratePersonaBody = {
+  name?: string;
+  role?: string;
+  company?: string;
+  linkedinUrl?: string;
+  sourceSnippet?: string;
+};
+
+function requireNonEmptyString(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const t = value.trim();
+  if (t.length === 0) {
+    return null;
+  }
+  return t;
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    let body: GeneratePersonaBody;
+    try {
+      body = (await request.json()) as GeneratePersonaBody;
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
+
+    const name = requireNonEmptyString(body.name);
+    const role = requireNonEmptyString(body.role);
+    const company = requireNonEmptyString(body.company);
+
+    if (!name || !role || !company) {
+      return NextResponse.json(
+        {
+          error:
+            "name, role, and company are required and must be non-empty strings",
+        },
+        { status: 400 },
+      );
+    }
+
+    const linkedinUrlRaw =
+      typeof body.linkedinUrl === "string" ? body.linkedinUrl.trim() : "";
+    const sourceSnippetRaw =
+      typeof body.sourceSnippet === "string"
+        ? body.sourceSnippet.trim()
+        : "";
+
+    const generated = await generatePersona({
+      name,
+      role,
+      company,
+      ...(linkedinUrlRaw ? { linkedinUrl: linkedinUrlRaw } : {}),
+      ...(sourceSnippetRaw ? { sourceSnippet: sourceSnippetRaw } : {}),
+    });
+
+    const persona = await createCustomPersona({
+      name,
+      role,
+      company,
+      ...(linkedinUrlRaw ? { linkedinUrl: linkedinUrlRaw } : {}),
+      ...(sourceSnippetRaw ? { sourceSnippet: sourceSnippetRaw } : {}),
+      generated,
+    });
+
+    return NextResponse.json({ customPersonaId: persona.id });
+  } catch (err) {
+    console.error("[api/generate-persona]", err);
+    const message = err instanceof Error ? err.message : "Unknown error";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
