@@ -9,8 +9,11 @@ type PageProps = {
 };
 
 type StoredSessionReport = {
+  conversationId?: string;
+  turnCount?: number;
   report: CoachingReport;
   transcript: string;
+  rawConversation?: unknown;
   persona: SessionReportPersona;
   createdAt: number;
 };
@@ -108,6 +111,12 @@ export default async function ReportPage({ params }: PageProps) {
   }
 
   const { report, persona, createdAt } = raw;
+  const turnCount = typeof raw.turnCount === "number" ? raw.turnCount : 0;
+  const conversationId =
+    typeof raw.conversationId === "string" ? raw.conversationId : undefined;
+  const transcript = raw.transcript ?? "";
+  const transcriptMissing = transcript.trim().length === 0 || turnCount === 0;
+  const shortCall = !transcriptMissing && turnCount > 0 && turnCount <= 5;
   const isCustomPersona = isCustomSessionPersona(persona);
   const { scores } = report;
   const bookingStyle = bookingPillClasses(report.wouldBookMeeting);
@@ -151,6 +160,21 @@ export default async function ReportPage({ params }: PageProps) {
           </div>
         </div>
       </header>
+
+      {transcriptMissing && (
+        <section className="rounded-xl border border-warn/30 bg-warn/5 px-5 py-4 text-sm leading-relaxed text-fg2">
+          We couldn&apos;t capture the conversation transcript. This usually means
+          the call ended too quickly or the agent&apos;s transcript saving was disabled.
+          Try a longer call (at least 30 seconds) — or check that &quot;Store
+          conversation transcripts&quot; is enabled on this agent in your ElevenLabs dashboard.
+        </section>
+      )}
+      {shortCall && (
+        <section className="rounded-xl border border-line2 bg-surface/70 px-5 py-4 text-sm leading-relaxed text-fg2">
+          This call was very short (1-5 turns). Scores are less reliable and may be
+          clamped conservatively due to limited evidence.
+        </section>
+      )}
 
       <section className="space-y-3 text-center sm:text-left">
         <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.25em] text-fg3">
@@ -281,6 +305,47 @@ export default async function ReportPage({ params }: PageProps) {
       </section>
 
       <ReportShareActions />
+
+      {process.env.NODE_ENV !== "production" && (
+        <details className="rounded-xl border border-line2 bg-surface/70 p-4 text-sm">
+          <summary className="cursor-pointer font-mono text-[11px] uppercase tracking-widest text-fg2">
+            Debug info
+          </summary>
+          <div className="mt-4 space-y-3 text-fg2">
+            <p>
+              <span className="font-semibold text-fg">conversationId:</span>{" "}
+              {conversationId ?? "(missing)"}
+            </p>
+            <p>
+              <span className="font-semibold text-fg">turnCount:</span> {turnCount}
+            </p>
+            {conversationId && (
+              <p>
+                <a
+                  href={`https://elevenlabs.io/app/conversational-ai/history?conversation_id=${encodeURIComponent(conversationId)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono text-xs uppercase tracking-widest text-accent underline-offset-4 hover:underline"
+                >
+                  Open ElevenLabs conversation
+                </a>
+              </p>
+            )}
+            <div>
+              <p className="mb-1 font-semibold text-fg">Raw transcript:</p>
+              <pre className="max-h-56 overflow-auto rounded-lg border border-line bg-canvas p-3 text-xs whitespace-pre-wrap">
+                {transcript || "(empty)"}
+              </pre>
+            </div>
+            <div>
+              <p className="mb-1 font-semibold text-fg">Raw conversation payload:</p>
+              <pre className="max-h-56 overflow-auto rounded-lg border border-line bg-canvas p-3 text-xs whitespace-pre-wrap">
+                {JSON.stringify(raw.rawConversation ?? null, null, 2)}
+              </pre>
+            </div>
+          </div>
+        </details>
+      )}
     </article>
   );
 }

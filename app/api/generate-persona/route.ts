@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createCustomPersona } from "@/lib/customPersonas";
 import { generatePersona } from "@/lib/personaGenerator";
+import { getSupabaseServiceRoleClient } from "@/lib/storage";
 
 type GeneratePersonaBody = {
   name?: string;
@@ -50,6 +51,26 @@ export async function POST(request: NextRequest) {
           fields: missing,
         },
         { status: 400 },
+      );
+    }
+
+    if (!process.env.ANTHROPIC_API_KEY?.trim()) {
+      return NextResponse.json(
+        {
+          error:
+            "ANTHROPIC_API_KEY is missing. Add it to your .env.local (repo root is loaded automatically).",
+        },
+        { status: 503 },
+      );
+    }
+
+    if (!getSupabaseServiceRoleClient()) {
+      return NextResponse.json(
+        {
+          error:
+            "Supabase is not configured. Add NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to .env.local so custom prospects can be saved.",
+        },
+        { status: 503 },
       );
     }
 

@@ -84,8 +84,10 @@ export function buildUserPrompt(
   personaName: string,
   personaRole: string,
   transcript: string,
+  turnCount?: number,
 ): string {
   return `Prospect persona: ${personaName} (${personaRole})
+TURN COUNT: ${turnCount ?? "unknown"} (a turn = one message from either side; <6 = short call)
 
 Call transcript:
 ---
@@ -221,8 +223,14 @@ function parseCoachingReportJson(json: string): CoachingReport {
 export async function generateCoachingReport(
   transcript: string,
   persona: SessionReportPersona,
+  turnCount?: number,
 ): Promise<CoachingReport> {
-  const userMessage = buildUserPrompt(persona.name, persona.role, transcript);
+  const userMessage = buildUserPrompt(
+    persona.name,
+    persona.role,
+    transcript,
+    turnCount,
+  );
 
   const response = await anthropic.messages.create({
     model: "claude-sonnet-4-6",

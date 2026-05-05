@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   ConversationProvider,
   useConversation,
@@ -9,10 +9,10 @@ import {
 import type { PersonaId } from "@/lib/personas";
 import { cn } from "@/lib/cn";
 
-const GENERATING_MESSAGES = [
-  "Reviewing the transcript...",
-  "Scoring discovery and objection handling...",
-  "Drafting your coaching notes...",
+const POST_CALL_STAGES = [
+  "Wrapping up the call...",
+  "Fetching transcript...",
+  "Generating coaching report...",
 ] as const;
 
 export type CallWidgetOverrides = {
@@ -75,13 +75,27 @@ type CallSessionProps = CallWidgetProps;
 function CallSession(props: CallSessionProps) {
   const { agentId, displayName } = props;
   const router = useRouter();
+  const pathname = usePathname();
   const conversationIdRef = useRef<string | null>(null);
+  const stageTimerRef = useRef<number | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [generating, setGenerating] = useState(false);
-  const [generatingStep, setGeneratingStep] = useState(0);
+  const [postCallStage, setPostCallStage] = useState<(typeof POST_CALL_STAGES)[number]>(
+    POST_CALL_STAGES[0],
+  );
   const [toast, setToast] = useState<string | null>(null);
   const [micDenied, setMicDenied] = useState(false);
   const [micUnsupported, setMicUnsupported] = useState(false);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [postCallFailed, setPostCallFailed] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (stageTimerRef.current != null) {
+        window.clearTimeout(stageTimerRef.current);
+      }
+    };
+  }, []);
 
   const {
     startSession,
@@ -121,32 +135,46 @@ function CallSession(props: CallSessionProps) {
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  useEffect(() => {
-    if (!generating) {
-      setGeneratingStep(0);
+  const captureConversationId = useCallback((candidate: unknown) => {
+    if (typeof candidate !== "string" || !candidate.trim()) {
       return;
     }
-    const id = window.setInterval(() => {
-      setGeneratingStep((s) => (s + 1) % GENERATING_MESSAGES.length);
-    }, 2500);
-    return () => window.clearInterval(id);
-  }, [generating]);
+    const id = candidate.trim();
+    if (conversationIdRef.current) return;
+    conversationIdRef.current = id;
+    setConversationId(id);
+    console.log("[CallWidget] conversationId captured:", id);
+  }, []);
+
+  const stageLater = useCallback((value: (typeof POST_CALL_STAGES)[number], ms: number) => {
+    if (stageTimerRef.current != null) {
+      window.clearTimeout(stageTimerRef.current);
+    }
+    stageTimerRef.current = window.setTimeout(() => {
+      setPostCallStage(value);
+    }, ms);
+  }, []);
 
   const handleEndSessionFlow = useCallback(async () => {
     const conversationId = conversationIdRef.current;
-    conversationIdRef.current = null;
-
     if (!conversationId) {
+      setToast("Call ended before it could start. Please try again.");
+      setTimeout(() => {
+        router.push("/");
+      }, 800);
       return;
     }
 
     setGenerating(true);
-    setGeneratingStep(0);
+    setPostCallFailed(false);
+    setPostCallStage(POST_CALL_STAGES[0]);
+    stageLater(POST_CALL_STAGES[1], 600);
     try {
       const body = isCustomCall(props)
         ? { conversationId, customPersonaId: props.customPersonaId }
         : { conversationId, personaId: props.personaId };
 
+      stageLater(POST_CALL_STAGES[2], 1600);
       const res = await fetch("/api/end-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -163,6 +191,7 @@ function CallSession(props: CallSessionProps) {
             ? (payload as { error: string }).error
             : `Request failed (${res.status})`;
         setToast(errMsg);
+        setPostCallFailed(true);
         return;
       }
 
@@ -172,6 +201,7 @@ function CallSession(props: CallSessionProps) {
         typeof (payload as { reportId?: unknown }).reportId !== "string"
       ) {
         setToast("Invalid response from server.");
+        setPostCallFailed(true);
         return;
       }
 
@@ -179,36 +209,63 @@ function CallSession(props: CallSessionProps) {
       router.push(`/report/${encodeURIComponent(reportId)}`);
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Failed to generate report.");
+      setPostCallFailed(true);
     } finally {
       setGenerating(false);
+      conversationIdRef.current = null;
+      setConversationId(null);
+      if (stageTimerRef.current != null) {
+        window.clearTimeout(stageTimerRef.current);
+        stageTimerRef.current = null;
+      }
     }
-  }, [props, router]);
+  }, [props, router, stageLater]);
 
   const micBlocked = micUnsupported || micDenied;
 
   const handleStart = () => {
     if (!agentId.trim() || micBlocked) return;
     setToast(null);
+    setPostCallFailed(false);
+    conversationIdRef.current = null;
+    setConversationId(null);
 
     const callbacks = {
       connectionType: "websocket" as const,
-      onConnect: () => {
+      onConnect: (payload?: unknown) => {
         setMicDenied(false);
-        console.log("[CallWidget] connected", {
-          displayName,
-          agentId,
-          mode: isCustomCall(props) ? "custom" : "static",
-        });
+        console.log(
+          `[CallWidget] Connected, agentId=${agentId}, overrides=${isCustomCall(props)}`,
+          payload,
+        );
+        if (payload && typeof payload === "object") {
+          const p = payload as Record<string, unknown>;
+          captureConversationId(
+            p.conversationId ?? p.conversation_id ?? p.id ?? p.sessionId,
+          );
+        }
         try {
-          conversationIdRef.current = getId();
+          captureConversationId(getId());
         } catch {
-          conversationIdRef.current = null;
+          // no-op
         }
       },
       onDisconnect: () => {
+        console.log("[CallWidget] Disconnected, conversationId=", conversationIdRef.current);
         void handleEndSessionFlow();
       },
+      onMessage: (event: unknown) => {
+        const e = (event ?? {}) as Record<string, unknown>;
+        const role = String(e.role ?? e.source ?? "unknown");
+        const textRaw = String(e.message ?? e.text ?? e.content ?? "");
+        const text = textRaw.length > 80 ? `${textRaw.slice(0, 80)}...` : textRaw;
+        console.log(`[CallWidget] onMessage role=${role} text="${text}"`);
+      },
+      onStatusChange: (newStatus: unknown) => {
+        console.log("[CallWidget] status ->", newStatus);
+      },
       onError: (errMessage: string, context?: unknown) => {
+        console.error("[CallWidget] onError", errMessage, context);
         if (isMicPermissionError(errMessage, context)) {
           setMicDenied(true);
           return;
@@ -223,22 +280,39 @@ function CallSession(props: CallSessionProps) {
       },
     };
 
-    if (isCustomCall(props)) {
-      startSession({
-        agentId,
-        overrides: {
-          agent: {
-            prompt: { prompt: props.overrides.systemPrompt },
-            firstMessage: props.overrides.firstMessage,
+    const maybeStart = isCustomCall(props)
+      ? startSession({
+          agentId,
+          overrides: {
+            agent: {
+              prompt: { prompt: props.overrides.systemPrompt },
+              firstMessage: props.overrides.firstMessage,
+            },
           },
-        },
-        ...callbacks,
+          ...callbacks,
+        })
+      : startSession({
+          agentId,
+          ...callbacks,
+        });
+
+    Promise.resolve(maybeStart as unknown)
+      .then((session) => {
+        if (session != null && typeof session === "object") {
+          const s = session as Record<string, unknown>;
+          captureConversationId(
+            s.conversationId ?? s.conversation_id ?? s.id ?? s.sessionId,
+          );
+        }
+      })
+      .catch((err) => {
+        console.error("[CallWidget] startSession failed", err);
       });
-    } else {
-      startSession({
-        agentId,
-        ...callbacks,
-      });
+
+    try {
+      captureConversationId(getId());
+    } catch {
+      // no-op
     }
   };
 
@@ -274,7 +348,10 @@ function CallSession(props: CallSessionProps) {
   const missingAgent = !agentId.trim();
 
   return (
-    <div className="relative flex flex-col items-center gap-8">
+    <div
+      className="relative flex flex-col items-center gap-8"
+      data-conversation-id={conversationId ?? ""}
+    >
       {generating && (
         <div
           className="fixed inset-0 z-[100] flex flex-col items-center justify-center gap-6 bg-canvas/95 px-6 backdrop-blur-md"
@@ -286,13 +363,7 @@ function CallSession(props: CallSessionProps) {
             aria-hidden
           />
           <p className="text-center text-lg font-semibold tracking-tight text-fg">
-            Generating coaching report...
-          </p>
-          <p
-            key={generatingStep}
-            className="max-w-md text-center text-base text-fg2 transition-opacity duration-300"
-          >
-            {GENERATING_MESSAGES[generatingStep]}
+            {postCallStage}
           </p>
         </div>
       )}
@@ -393,6 +464,16 @@ function CallSession(props: CallSessionProps) {
 
       {status === "error" && message && (
         <p className="text-center text-sm text-danger">{message}</p>
+      )}
+
+      {postCallFailed && (
+        <button
+          type="button"
+          onClick={() => router.push(pathname || "/")}
+          className="rounded-lg border border-line2 bg-surface px-5 py-2.5 font-mono text-xs font-semibold uppercase tracking-widest text-fg2 transition hover:border-accent/35 hover:text-fg"
+        >
+          Try again
+        </button>
       )}
 
       {toast && (

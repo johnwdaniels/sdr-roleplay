@@ -13,8 +13,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 const REPORT_PREFIX = "sdr-coach:report:";
 
-/** Postgres table — create in Supabase SQL editor (see README). */
-const REPORTS_TABLE = "coaching_reports";
+/** Postgres table — `reports` in Supabase (see README). */
+const REPORTS_TABLE = "reports";
 
 const MEMORY_GLOBAL_KEY = "__sdr_coach_report_store_v1__" as const;
 
@@ -103,6 +103,17 @@ function getSupabase(): SupabaseClient | null {
 
 export async function saveReport(id: string, data: unknown): Promise<void> {
   const memoryKey = `${REPORT_PREFIX}${id}`;
+  const payload = data as Record<string, unknown>;
+  const transcript =
+    payload && typeof payload.transcript === "string" ? payload.transcript : "";
+  const persona =
+    payload && payload.persona !== undefined && payload.persona !== null
+      ? payload.persona
+      : null;
+  const createdAtMs =
+    payload && typeof payload.createdAt === "number"
+      ? payload.createdAt
+      : Date.now();
 
   if (useMemoryFallbackOnly()) {
     getMemoryStore().set(memoryKey, data);
@@ -112,13 +123,17 @@ export async function saveReport(id: string, data: unknown): Promise<void> {
   const client = getSupabase();
   if (client) {
     try {
+      // Schema: public.reports(id text PK, report jsonb, transcript text, persona jsonb, created_at timestamptz).
+      // `report` holds the full session blob (coaching output + conversationId, turnCount, rawConversation, etc.).
       const { error } = await client.from(REPORTS_TABLE).upsert(
         {
-          report_id: id,
-          payload: data as Record<string, unknown>,
-          updated_at: new Date().toISOString(),
+          id,
+          report: data,
+          transcript,
+          persona,
+          created_at: new Date(createdAtMs).toISOString(),
         },
-        { onConflict: "report_id" },
+        { onConflict: "id" },
       );
       if (error) {
         throw error;
@@ -147,15 +162,15 @@ export async function getReport<T = unknown>(id: string): Promise<T | null> {
     try {
       const { data, error } = await client
         .from(REPORTS_TABLE)
-        .select("payload")
-        .eq("report_id", id)
+        .select("report")
+        .eq("id", id)
         .maybeSingle();
 
       if (error) {
         throw error;
       }
-      if (data?.payload != null) {
-        return data.payload as T;
+      if (data?.report != null) {
+        return data.report as T;
       }
     } catch (err) {
       console.warn(

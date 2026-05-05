@@ -1,8 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  conversationHasDialogueText,
-  fetchTranscript,
-} from "@/lib/elevenlabs";
+import { fetchTranscript } from "@/lib/elevenlabs";
 import { generateCoachingReport } from "@/lib/coaching";
 import { saveReport } from "@/lib/storage";
 import { PERSONAS, type SessionReportPersona } from "@/lib/personas";
@@ -75,11 +72,15 @@ export async function POST(request: NextRequest) {
       persona = { ...staticPersona };
     }
 
-    const fetchResult = await fetchTranscript(conversationId);
-    const formatted = fetchResult.formattedTranscript.trim();
+    const { transcript, turnCount, rawData } = await fetchTranscript(conversationId);
+    const formatted = transcript.trim();
+
+    console.log(
+      `[end-session] conversationId=${conversationId}, turnCount=${turnCount}, transcriptPreview=${formatted.slice(0, 200)}`,
+    );
 
     let transcriptForModel = formatted;
-    if (!conversationHasDialogueText(fetchResult)) {
+    if (!transcriptForModel) {
       transcriptForModel = [
         "[NO TRANSCRIPT CAPTURED]",
         "",
@@ -89,13 +90,16 @@ export async function POST(request: NextRequest) {
       ].join("\n");
     }
 
-    const report = await generateCoachingReport(transcriptForModel, persona);
+    const report = await generateCoachingReport(transcriptForModel, persona, turnCount);
     const reportId = `rpt_${conversationId}`;
 
     await saveReport(reportId, {
+      conversationId,
       report,
       transcript: formatted || transcriptForModel,
+      turnCount,
       persona,
+      rawConversation: rawData,
       createdAt: Date.now(),
     });
 

@@ -1,123 +1,140 @@
 const ELEVENLABS_CONVERSATION_URL =
   "https://api.elevenlabs.io/v1/convai/conversations";
 
-export type TranscriptRole = "user" | "agent";
-
-export type ElevenLabsTranscriptTurn = {
-  role: TranscriptRole;
-  message?: string | null;
-  original_message?: string | null;
-  multivoice_message?: {
-    parts: Array<{ text: string; voice_label?: string | null }>;
-  } | null;
-};
-
-export type ElevenLabsGetConversationResponse = {
-  agent_id: string;
-  agent_name?: string | null;
-  conversation_id: string;
-  transcript: ElevenLabsTranscriptTurn[];
-  status?: string;
-  metadata?: Record<string, unknown>;
-};
-
-export type FetchTranscriptResult = ElevenLabsGetConversationResponse & {
-  formattedTranscript: string;
-};
-
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
 }
 
-function extractTurnText(turn: ElevenLabsTranscriptTurn): string | null {
-  const direct =
-    turn.message?.trim() ||
-    turn.original_message?.trim() ||
-    (turn.multivoice_message?.parts ?? [])
-      .map((p) => p.text?.trim())
-      .filter(Boolean)
-      .join(" ");
-
-  return direct || null;
-}
-
-function formatTranscript(
-  data: ElevenLabsGetConversationResponse,
-): string {
-  const personaLabel = data.agent_name?.trim() || "Prospect";
-  const lines: string[] = [];
-
-  for (const turn of data.transcript ?? []) {
-    const text = extractTurnText(turn);
-    if (!text) continue;
-
-    if (turn.role === "user") {
-      lines.push(`SDR: ${text}`);
-    } else {
-      lines.push(`${personaLabel}: ${text}`);
-    }
-  }
-
-  return lines.join("\n");
-}
-
-/** True if at least one transcript turn has speakable text (SDR or agent). */
-export function conversationHasDialogueText(
-  data: ElevenLabsGetConversationResponse,
-): boolean {
-  for (const turn of data.transcript ?? []) {
-    if (extractTurnText(turn)) return true;
-  }
-  return false;
-}
-
-/**
- * Fetches conversation details from ElevenLabs ConvAI, then returns the parsed
- * payload plus a dialogue string labeled `SDR:` / `{agent name}:` per turn.
- */
-export async function fetchTranscript(
-  conversationId: string,
-): Promise<FetchTranscriptResult> {
+function getApiKey(): string {
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) {
     throw new Error("ELEVENLABS_API_KEY is not set");
   }
+  return apiKey;
+}
 
-  await sleep(3000);
+function getMessages(data: Record<string, unknown>): Array<Record<string, unknown>> {
+  const transcript = data.transcript;
+  const messages = data.messages;
+  if (Array.isArray(transcript)) {
+    return transcript.filter(
+      (x): x is Record<string, unknown> => !!x && typeof x === "object",
+    );
+  }
+  if (Array.isArray(messages)) {
+    return messages.filter(
+      (x): x is Record<string, unknown> => !!x && typeof x === "object",
+    );
+  }
+  return [];
+}
 
+function formatMessages(messages: Array<Record<string, unknown>>): string {
+  return messages
+    .map((m) => {
+      const roleRaw = String(m.role ?? "").toLowerCase();
+      const role = roleRaw === "user" || roleRaw === "human" ? "SDR" : "PROSPECT";
+      const text = String(m.message ?? m.text ?? m.content ?? "").trim();
+      return `${role}: ${text}`;
+    })
+    .filter((line) => line.split(": ")[1]?.trim())
+    .join("\n");
+}
+
+export async function fetchConversationRaw(conversationId: string): Promise<unknown> {
   const res = await fetch(
     `${ELEVENLABS_CONVERSATION_URL}/${encodeURIComponent(conversationId)}`,
     {
-      method: "GET",
       headers: {
-        "xi-api-key": apiKey,
+        "xi-api-key": getApiKey(),
         Accept: "application/json",
       },
       cache: "no-store",
     },
   );
 
-  const rawBody = await res.text();
-
+  const text = await res.text();
   if (!res.ok) {
     throw new Error(
-      `ElevenLabs GET conversation failed (${res.status}): ${rawBody.slice(0, 500)}`,
+      `ElevenLabs GET conversation failed (${res.status}): ${text.slice(0, 500)}`,
     );
   }
-
-  let data: unknown;
   try {
-    data = JSON.parse(rawBody) as unknown;
+    return JSON.parse(text) as unknown;
   } catch {
-    throw new Error(
-      `ElevenLabs response was not JSON: ${rawBody.slice(0, 200)}`,
+    throw new Error(`ElevenLabs response was not JSON: ${text.slice(0, 200)}`);
+  }
+}
+
+export async function fetchTranscript(conversationId: string): Promise<{
+  transcript: string;
+  turnCount: number;
+  rawData: unknown;
+}> {
+  const MAX_ATTEMPTS = 12;
+  const INITIAL_DELAY = 2000;
+  const POLL_INTERVAL = 2000;
+
+  await sleep(INITIAL_DELAY);
+
+  let lastResponse: Record<string, unknown> | null = null;
+
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const res = await fetch(
+      `${ELEVENLABS_CONVERSATION_URL}/${encodeURIComponent(conversationId)}`,
+      {
+        headers: {
+          "xi-api-key": getApiKey(),
+          Accept: "application/json",
+        },
+        cache: "no-store",
+      },
     );
+
+    if (!res.ok) {
+      console.error(
+        `[fetchTranscript] HTTP ${res.status} on attempt ${attempt}:`,
+        await res.text(),
+      );
+      await sleep(POLL_INTERVAL);
+      continue;
+    }
+
+    const data = (await res.json()) as Record<string, unknown>;
+    lastResponse = data;
+
+    const statusRaw = data.status ?? data.conversation_status;
+    const status = typeof statusRaw === "string" ? statusRaw.toLowerCase() : "";
+    const messages = getMessages(data);
+
+    console.log(
+      `[fetchTranscript] attempt ${attempt}: status=${status || "(none)"}, messages=${messages.length}`,
+    );
+
+    if (
+      messages.length > 0 &&
+      (status === "done" || status === "completed" || status.length === 0)
+    ) {
+      return {
+        transcript: formatMessages(messages),
+        turnCount: messages.length,
+        rawData: data,
+      };
+    }
+
+    await sleep(POLL_INTERVAL);
   }
 
-  const parsed = data as ElevenLabsGetConversationResponse;
-  const formattedTranscript = formatTranscript(parsed);
-
-  return { ...parsed, formattedTranscript };
+  console.warn(
+    "[fetchTranscript] exhausted retries; returning best-effort. Last status:",
+    lastResponse?.status ?? lastResponse?.conversation_status,
+  );
+  const messages = lastResponse ? getMessages(lastResponse) : [];
+  return {
+    transcript: formatMessages(messages),
+    turnCount: messages.length,
+    rawData: lastResponse,
+  };
 }

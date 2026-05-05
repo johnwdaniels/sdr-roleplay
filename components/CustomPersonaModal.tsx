@@ -42,6 +42,7 @@ export function CustomPersonaModal({ open, onClose }: CustomPersonaModalProps) {
     null,
   );
   const [generationRetry, setGenerationRetry] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const slowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -73,6 +74,7 @@ export function CustomPersonaModal({ open, onClose }: CustomPersonaModalProps) {
     setFieldErrors(new Set());
     setValidationMessage(null);
     setGenerationRetry(false);
+    setServerError(null);
     clearTimers();
     abortRef.current?.abort();
     abortRef.current = null;
@@ -95,6 +97,7 @@ export function CustomPersonaModal({ open, onClose }: CustomPersonaModalProps) {
     setFieldErrors(new Set());
     setValidationMessage(null);
     setGenerationRetry(false);
+    setServerError(null);
     setSubmitting(false);
     setSlowWarning(false);
     setStatusIndex(0);
@@ -162,6 +165,7 @@ export function CustomPersonaModal({ open, onClose }: CustomPersonaModalProps) {
     setFieldErrors(new Set());
     setValidationMessage(null);
     setGenerationRetry(false);
+    setServerError(null);
 
     try {
       const res = await fetch("/api/generate-persona", {
@@ -186,6 +190,9 @@ export function CustomPersonaModal({ open, onClose }: CustomPersonaModalProps) {
         data = JSON.parse(text) as typeof data;
       } catch {
         setGenerationRetry(true);
+        setServerError(
+          "Could not read the server response. Check the terminal for errors and try again.",
+        );
         setSubmitting(false);
         clearTimers();
         return;
@@ -208,6 +215,11 @@ export function CustomPersonaModal({ open, onClose }: CustomPersonaModalProps) {
       }
 
       if (!res.ok) {
+        const msg =
+          typeof data.error === "string" && data.error.trim().length > 0
+            ? data.error
+            : `Request failed (${res.status}). Try again or check the server log.`;
+        setServerError(msg);
         setGenerationRetry(true);
         setSubmitting(false);
         clearTimers();
@@ -218,6 +230,7 @@ export function CustomPersonaModal({ open, onClose }: CustomPersonaModalProps) {
         typeof data.customPersonaId !== "string" ||
         data.customPersonaId.length === 0
       ) {
+        setServerError("The server did not return a persona id. Try again.");
         setGenerationRetry(true);
         setSubmitting(false);
         clearTimers();
@@ -233,6 +246,7 @@ export function CustomPersonaModal({ open, onClose }: CustomPersonaModalProps) {
       if (e instanceof Error && e.name === "AbortError") {
         return;
       }
+      setServerError("Something went wrong. Try again.");
       setGenerationRetry(true);
       setSubmitting(false);
       clearTimers();
@@ -402,8 +416,15 @@ export function CustomPersonaModal({ open, onClose }: CustomPersonaModalProps) {
 
                   {generationRetry && (
                     <div className="space-y-4 rounded-lg border border-line2 bg-surface/80 px-4 py-4">
+                      {serverError && (
+                        <p className="text-center text-sm leading-relaxed text-danger">
+                          {serverError}
+                        </p>
+                      )}
                       <p className="text-center text-sm leading-relaxed text-fg2">
-                        Something went wrong generating this prospect. Try again.
+                        {serverError
+                          ? "Fix the issue above if you can, then try again."
+                          : "Something went wrong generating this prospect. Try again."}
                       </p>
                       <button
                         type="button"

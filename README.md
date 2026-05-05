@@ -71,7 +71,7 @@ cd sdr-roleplay
 npm install
 ```
 
-Create **`sdr-roleplay/.env.local`** (or symlink to a parent file) with:
+Create **`.env.local` at the repo root** (`ElevenLabs/.env.local`) or under `sdr-roleplay/` — `next.config.ts` loads env from the parent folder so one root file works when you run the app from `sdr-roleplay/`. Include:
 
 ```bash
 ELEVENLABS_API_KEY=
@@ -91,19 +91,32 @@ SUPABASE_SERVICE_ROLE_KEY=
 # NEXT_PUBLIC_SITE_URL=
 ```
 
-### Supabase table
+### Supabase `reports` table
 
-Run in the Supabase SQL editor:
+The app expects **`public.reports`** with at least:
+
+| Column | Type | Purpose |
+|--------|------|---------|
+| `id` | text (PK) | Report id (`rpt_<conversationId>`) |
+| `report` | jsonb | Full session payload (coaching object, `conversationId`, `turnCount`, `rawConversation`, etc.) |
+| `transcript` | text | Call transcript (denormalized for easy browsing) |
+| `persona` | jsonb | Prospect persona snapshot |
+| `created_at` | timestamptz | When the report was saved |
+
+You do **not** need another table for coaching. Optional extras (e.g. `updated_at`, RLS) are up to you.
+
+Example DDL if you are creating the table from scratch:
 
 ```sql
-create table if not exists public.coaching_reports (
-  report_id text primary key,
-  payload jsonb not null,
-  updated_at timestamptz not null default now()
+create table if not exists public.reports (
+  id text primary key,
+  report jsonb not null,
+  transcript text not null default '',
+  persona jsonb,
+  created_at timestamptz not null default now()
 );
 
--- Optional: tighten RLS — service role bypasses RLS; no anon policies required for this table if only the backend writes.
-alter table public.coaching_reports enable row level security;
+alter table public.reports enable row level security;
 ```
 
 ```bash
