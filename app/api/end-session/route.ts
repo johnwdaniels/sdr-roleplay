@@ -5,11 +5,13 @@ import {
 } from "@/lib/elevenlabs";
 import { generateCoachingReport } from "@/lib/coaching";
 import { saveReport } from "@/lib/storage";
-import { PERSONAS } from "@/lib/personas";
+import { PERSONAS, type SessionReportPersona } from "@/lib/personas";
+import { getCustomPersona } from "@/lib/customPersonas";
 
 type EndSessionBody = {
   conversationId?: string;
   personaId?: string;
+  customPersonaId?: string;
 };
 
 export async function POST(request: NextRequest) {
@@ -23,6 +25,7 @@ export async function POST(request: NextRequest) {
 
     const conversationId = body.conversationId?.trim();
     const personaId = body.personaId?.trim();
+    const customPersonaId = body.customPersonaId?.trim();
 
     if (!conversationId) {
       return NextResponse.json(
@@ -30,16 +33,46 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       );
     }
-    if (!personaId) {
+
+    if (!personaId && !customPersonaId) {
       return NextResponse.json(
-        { error: "personaId is required" },
+        { error: "personaId or customPersonaId is required" },
         { status: 400 },
       );
     }
 
-    const persona = PERSONAS.find((p) => p.id === personaId);
-    if (!persona) {
-      return NextResponse.json({ error: "Persona not found" }, { status: 404 });
+    if (personaId && customPersonaId) {
+      return NextResponse.json(
+        { error: "Send only one of personaId or customPersonaId" },
+        { status: 400 },
+      );
+    }
+
+    let persona: SessionReportPersona;
+
+    if (customPersonaId) {
+      const custom = await getCustomPersona(customPersonaId);
+      if (!custom) {
+        return NextResponse.json(
+          { error: "Custom persona not found" },
+          { status: 404 },
+        );
+      }
+      persona = {
+        id: custom.id,
+        name: custom.name,
+        role: `${custom.role} · ${custom.company}`,
+        difficulty: custom.difficulty,
+        blurb: custom.blurb,
+        agentId: process.env.NEXT_PUBLIC_AGENT_ID_CUSTOM ?? "",
+        emoji: "🎯",
+      };
+    } else {
+      const staticPersona = PERSONAS.find((p) => p.id === personaId);
+      if (!staticPersona) {
+        return NextResponse.json({ error: "Persona not found" }, { status: 404 });
+      }
+      persona = { ...staticPersona };
     }
 
     const fetchResult = await fetchTranscript(conversationId);

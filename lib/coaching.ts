@@ -1,4 +1,4 @@
-import type { Persona } from "@/lib/personas";
+import type { SessionReportPersona } from "@/lib/personas";
 import { anthropic } from "@/lib/anthropic";
 
 export const COACHING_SYSTEM_PROMPT = `You are an elite SDR coach with 15 years of experience training top sellers at companies like Salesforce, HubSpot, and Anthropic. You've coached reps from 0 quota attainment to top of leaderboard.
@@ -220,7 +220,7 @@ function parseCoachingReportJson(json: string): CoachingReport {
 
 export async function generateCoachingReport(
   transcript: string,
-  persona: Persona,
+  persona: SessionReportPersona,
 ): Promise<CoachingReport> {
   const userMessage = buildUserPrompt(persona.name, persona.role, transcript);
 

@@ -15,11 +15,34 @@ const GENERATING_MESSAGES = [
   "Drafting your coaching notes...",
 ] as const;
 
-type CallSessionProps = {
-  agentId: string;
-  personaId: PersonaId;
-  personaName: string;
+export type CallWidgetOverrides = {
+  systemPrompt: string;
+  firstMessage: string;
 };
+
+type CallWidgetStaticProps = {
+  agentId: string;
+  displayName: string;
+  personaId: PersonaId;
+  customPersonaId?: undefined;
+  overrides?: undefined;
+};
+
+type CallWidgetCustomProps = {
+  agentId: string;
+  displayName: string;
+  personaId?: undefined;
+  customPersonaId: string;
+  overrides: CallWidgetOverrides;
+};
+
+export type CallWidgetProps = CallWidgetStaticProps | CallWidgetCustomProps;
+
+function isCustomCall(
+  props: CallWidgetProps,
+): props is CallWidgetCustomProps {
+  return props.customPersonaId !== undefined;
+}
 
 function isMicPermissionError(message: string, context?: unknown): boolean {
   const lower = message.toLowerCase();
@@ -47,7 +70,10 @@ function formatMmSs(totalSeconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
+type CallSessionProps = CallWidgetProps;
+
+function CallSession(props: CallSessionProps) {
+  const { agentId, displayName } = props;
   const router = useRouter();
   const conversationIdRef = useRef<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -117,10 +143,14 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
     setGenerating(true);
     setGeneratingStep(0);
     try {
+      const body = isCustomCall(props)
+        ? { conversationId, customPersonaId: props.customPersonaId }
+        : { conversationId, personaId: props.personaId };
+
       const res = await fetch("/api/end-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId, personaId }),
+        body: JSON.stringify(body),
       });
       const payload: unknown = await res.json().catch(() => ({}));
 
@@ -152,7 +182,7 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
     } finally {
       setGenerating(false);
     }
-  }, [personaId, router]);
+  }, [props, router]);
 
   const micBlocked = micUnsupported || micDenied;
 
@@ -160,15 +190,14 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
     if (!agentId.trim() || micBlocked) return;
     setToast(null);
 
-    startSession({
-      agentId,
-      connectionType: "websocket",
+    const callbacks = {
+      connectionType: "websocket" as const,
       onConnect: () => {
         setMicDenied(false);
         console.log("[CallWidget] connected", {
-          personaId,
-          personaName,
+          displayName,
           agentId,
+          mode: isCustomCall(props) ? "custom" : "static",
         });
         try {
           conversationIdRef.current = getId();
@@ -179,7 +208,7 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
       onDisconnect: () => {
         void handleEndSessionFlow();
       },
-      onError: (errMessage, context) => {
+      onError: (errMessage: string, context?: unknown) => {
         if (isMicPermissionError(errMessage, context)) {
           setMicDenied(true);
           return;
@@ -192,7 +221,25 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
               : String(context);
         setToast([errMessage, ctx].filter(Boolean).join(" "));
       },
-    });
+    };
+
+    if (isCustomCall(props)) {
+      startSession({
+        agentId,
+        overrides: {
+          agent: {
+            prompt: { prompt: props.overrides.systemPrompt },
+            firstMessage: props.overrides.firstMessage,
+          },
+        },
+        ...callbacks,
+      });
+    } else {
+      startSession({
+        agentId,
+        ...callbacks,
+      });
+    }
   };
 
   const handleEndClick = () => {
@@ -360,18 +407,17 @@ function CallSession({ agentId, personaId, personaName }: CallSessionProps) {
   );
 }
 
-export function CallWidget({
-  agentId,
-  personaId,
-  personaName,
-}: CallSessionProps) {
+/**
+ * Voice practice widget. When `overrides` is used (custom persona path), the
+ * ElevenLabs agent in the dashboard must have **Allow Overrides** enabled for
+ * system prompt and first message; otherwise the SDK silently uses the
+ * dashboard prompt and the generated persona will not apply.
+ */
+export function CallWidget(props: CallWidgetProps) {
   return (
     <ConversationProvider>
-      <CallSession
-        agentId={agentId}
-        personaId={personaId}
-        personaName={personaName}
-      />
+      <CallSession {...props} />
     </ConversationProvider>
   );
 }
+

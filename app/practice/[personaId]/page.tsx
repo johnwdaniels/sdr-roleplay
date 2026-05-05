@@ -60,8 +60,8 @@ export default async function PracticePage({ params }: PageProps) {
       >
         <CallWidget
           agentId={persona.agentId}
+          displayName={persona.name}
           personaId={persona.id}
-          personaName={persona.name}
         />
       </aside>
     </div>

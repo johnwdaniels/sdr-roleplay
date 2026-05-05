@@ -15,6 +15,17 @@ export type Persona = {
   emoji: string;
 };
 
+/** Persisted on coaching reports — static or custom practice persona. */
+export type SessionReportPersona = {
+  id: string;
+  name: string;
+  role: string;
+  difficulty: string;
+  blurb: string;
+  agentId: string;
+  emoji: string;
+};
+
 export const PERSONAS: readonly Persona[] = [
   {
     id: "banking",

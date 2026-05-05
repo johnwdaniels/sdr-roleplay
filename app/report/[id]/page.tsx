@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getReport } from "@/lib/storage";
 import type { CoachingReport } from "@/lib/coaching";
-import type { Persona } from "@/lib/personas";
+import type { SessionReportPersona } from "@/lib/personas";
 import { ReportShareActions } from "@/components/ReportShareActions";
 
 type PageProps = {
@@ -11,7 +11,7 @@ type PageProps = {
 type StoredSessionReport = {
   report: CoachingReport;
   transcript: string;
-  persona: Persona;
+  persona: SessionReportPersona;
   createdAt: number;
 };
 
