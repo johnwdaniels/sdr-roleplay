@@ -4,7 +4,7 @@ Voice practice against five realistic AI prospect personas, with structured Clau
 
 ## Live demo
 
-**[Coming soon](https://example.com)** — add your production URL after deploy.
+**https://sdr-roleplay.vercel.app/** 
 
 ## Screenshot
 
