@@ -71,7 +71,7 @@ cd sdr-roleplay
 npm install
 ```
 
-Create **`.env.local` at the repo root** (`ElevenLabs/.env.local`) or under `sdr-roleplay/` — `next.config.ts` loads env from the parent folder so one root file works when you run the app from `sdr-roleplay/`. Include:
+Create **`.env.local` at the repo root** (`ElevenLabs/.env.local`) or under `sdr-roleplay/` — `next.config.ts` **force-reloads** env from the parent folder after Next’s own pass (otherwise a cached empty load skips your root file). **Restart `npm run dev`** after changing env vars. Include:
 
 ```bash
 ELEVENLABS_API_KEY=

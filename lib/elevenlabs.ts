@@ -31,12 +31,39 @@ function getMessages(data: Record<string, unknown>): Array<Record<string, unknow
   return [];
 }
 
+/** Plain text for one ConvAI transcript row (handles multivoice / fallbacks). */
+function transcriptEntryText(m: Record<string, unknown>): string {
+  for (const key of ["message", "text", "content"] as const) {
+    const v = m[key];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  const orig = m.original_message;
+  if (typeof orig === "string" && orig.trim()) return orig.trim();
+
+  const mv = m.multivoice_message;
+  if (mv && typeof mv === "object" && mv !== null && "parts" in mv) {
+    const parts = (mv as { parts?: unknown }).parts;
+    if (Array.isArray(parts)) {
+      const texts = parts
+        .map((p) => {
+          if (!p || typeof p !== "object") return "";
+          const t = (p as { text?: unknown }).text;
+          return typeof t === "string" ? t.trim() : "";
+        })
+        .filter(Boolean);
+      if (texts.length) return texts.join(" ");
+    }
+  }
+  return "";
+}
+
 function formatMessages(messages: Array<Record<string, unknown>>): string {
   return messages
     .map((m) => {
       const roleRaw = String(m.role ?? "").toLowerCase();
-      const role = roleRaw === "user" || roleRaw === "human" ? "SDR" : "PROSPECT";
-      const text = String(m.message ?? m.text ?? m.content ?? "").trim();
+      const role =
+        roleRaw === "user" || roleRaw === "human" ? "SDR" : "PROSPECT";
+      const text = transcriptEntryText(m);
       return `${role}: ${text}`;
     })
     .filter((line) => line.split(": ")[1]?.trim())
@@ -113,10 +140,13 @@ export async function fetchTranscript(conversationId: string): Promise<{
       `[fetchTranscript] attempt ${attempt}: status=${status || "(none)"}, messages=${messages.length}`,
     );
 
-    if (
-      messages.length > 0 &&
-      (status === "done" || status === "completed" || status.length === 0)
-    ) {
+    const terminal =
+      status === "done" ||
+      status === "completed" ||
+      status === "failed" ||
+      status.length === 0;
+
+    if (messages.length > 0 && terminal) {
       return {
         transcript: formatMessages(messages),
         turnCount: messages.length,

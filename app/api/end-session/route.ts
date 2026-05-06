@@ -9,6 +9,8 @@ type EndSessionBody = {
   conversationId?: string;
   personaId?: string;
   customPersonaId?: string;
+  /** Fallback when ElevenLabs transcript is not ready yet (same format as server: `SDR:` / `PROSPECT:` lines). */
+  clientTranscript?: string;
 };
 
 export async function POST(request: NextRequest) {
@@ -23,6 +25,7 @@ export async function POST(request: NextRequest) {
     const conversationId = body.conversationId?.trim();
     const personaId = body.personaId?.trim();
     const customPersonaId = body.customPersonaId?.trim();
+    const clientTranscript = body.clientTranscript?.trim() ?? "";
 
     if (!conversationId) {
       return NextResponse.json(
@@ -74,12 +77,18 @@ export async function POST(request: NextRequest) {
 
     const { transcript, turnCount, rawData } = await fetchTranscript(conversationId);
     const formatted = transcript.trim();
+    const resolvedTranscript = formatted || clientTranscript;
+    const clientTurns = clientTranscript
+      ? clientTranscript.split("\n").filter((l) => l.trim().length > 0).length
+      : 0;
+    const resolvedTurnCount =
+      turnCount > 0 ? turnCount : clientTurns > 0 ? clientTurns : 0;
 
     console.log(
-      `[end-session] conversationId=${conversationId}, turnCount=${turnCount}, transcriptPreview=${formatted.slice(0, 200)}`,
+      `[end-session] conversationId=${conversationId}, turnCount=${resolvedTurnCount} (api=${turnCount}, clientLines=${clientTurns}), transcriptPreview=${resolvedTranscript.slice(0, 200)}`,
     );
 
-    let transcriptForModel = formatted;
+    let transcriptForModel = resolvedTranscript;
     if (!transcriptForModel) {
       transcriptForModel = [
         "[NO TRANSCRIPT CAPTURED]",
@@ -90,14 +99,18 @@ export async function POST(request: NextRequest) {
       ].join("\n");
     }
 
-    const report = await generateCoachingReport(transcriptForModel, persona, turnCount);
+    const report = await generateCoachingReport(
+      transcriptForModel,
+      persona,
+      resolvedTurnCount,
+    );
     const reportId = `rpt_${conversationId}`;
 
     await saveReport(reportId, {
       conversationId,
       report,
-      transcript: formatted || transcriptForModel,
-      turnCount,
+      transcript: resolvedTranscript || transcriptForModel,
+      turnCount: resolvedTurnCount,
       persona,
       rawConversation: rawData,
       createdAt: Date.now(),

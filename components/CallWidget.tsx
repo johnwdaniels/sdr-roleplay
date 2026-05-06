@@ -77,6 +77,8 @@ function CallSession(props: CallSessionProps) {
   const router = useRouter();
   const pathname = usePathname();
   const conversationIdRef = useRef<string | null>(null);
+  /** Lines `SDR: …` / `PROSPECT: …` from live SDK events — fills gaps when the ConvAI API transcript lags (common right after hang-up, including custom persona / overrides). */
+  const clientTranscriptLinesRef = useRef<string[]>([]);
   const stageTimerRef = useRef<number | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [generating, setGenerating] = useState(false);
@@ -170,9 +172,13 @@ function CallSession(props: CallSessionProps) {
     setPostCallStage(POST_CALL_STAGES[0]);
     stageLater(POST_CALL_STAGES[1], 600);
     try {
+      const clientTranscript = clientTranscriptLinesRef.current.join("\n").trim();
+      const clientPayload =
+        clientTranscript.length > 0 ? { clientTranscript } : {};
+
       const body = isCustomCall(props)
-        ? { conversationId, customPersonaId: props.customPersonaId }
-        : { conversationId, personaId: props.personaId };
+        ? { conversationId, customPersonaId: props.customPersonaId, ...clientPayload }
+        : { conversationId, personaId: props.personaId, ...clientPayload };
 
       stageLater(POST_CALL_STAGES[2], 1600);
       const res = await fetch("/api/end-session", {
@@ -229,6 +235,7 @@ function CallSession(props: CallSessionProps) {
     setPostCallFailed(false);
     conversationIdRef.current = null;
     setConversationId(null);
+    clientTranscriptLinesRef.current = [];
 
     const callbacks = {
       connectionType: "websocket" as const,
@@ -260,6 +267,16 @@ function CallSession(props: CallSessionProps) {
         const textRaw = String(e.message ?? e.text ?? e.content ?? "");
         const text = textRaw.length > 80 ? `${textRaw.slice(0, 80)}...` : textRaw;
         console.log(`[CallWidget] onMessage role=${role} text="${text}"`);
+
+        const roleLower = role.toLowerCase();
+        const label =
+          roleLower === "user" || roleLower === "human" ? "SDR" : "PROSPECT";
+        const fullText = String(e.message ?? e.text ?? e.content ?? "").trim();
+        if (!fullText) return;
+        const line = `${label}: ${fullText}`;
+        const lines = clientTranscriptLinesRef.current;
+        if (lines[lines.length - 1] === line) return;
+        lines.push(line);
       },
       onStatusChange: (newStatus: unknown) => {
         console.log("[CallWidget] status ->", newStatus);
